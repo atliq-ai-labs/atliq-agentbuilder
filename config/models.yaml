@@ -1,0 +1,9 @@
+default:
+  provider: openai_compatible        # openai_compatible or mock
+  base_url: ${LLM_BASE_URL}
+  api_key_env: LLM_API_KEY
+  model: ${LLM_MODEL}
+  temperature: 0.2
+  max_tokens: 1024
+  timeout_s: 60
+  supports_json_schema: true

@@ -1,0 +1,119 @@
+/* Console styles. Everything is built from the design system's tokens (--au-*); the console defines no colours. */
+
+/* ---------- App frame ---------- */
+/* Keep the scrollbar's room reserved so pages do not shift sideways when their data loads. */
+html { scrollbar-gutter: stable; }
+/* Height of the sticky top bar; on narrow screens the navigation is a second row under it. */
+:root { --cx-bars-h: var(--au-topbar-h); }
+@media (max-width: 860px) { :root { --cx-bars-h: calc(var(--au-topbar-h) + 41px); } }
+/* The narrow navigation scrolls: fade its right edge so the cut-off links read as more to come. */
+@media (max-width: 860px) {
+  .au-topbar__nav { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); padding-inline-end: 32px; }
+}
+/* Toasts stack bottom-right: in the editor that is above the properties panel, not over the canvas controls and the Problems bar. */
+.au-toasts { inset-inline-start: auto; inset-inline-end: 16px; }
+
+.cx-boot {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  color: var(--au-fg-3);
+}
+.cx-account {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--au-control-h-sm);
+  block-size: var(--au-control-h-sm);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  color: inherit;
+}
+.cx-navcount {
+  display: inline-block;
+  margin-inline-start: 6px;
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: middle;
+  text-decoration: none;
+  padding: 2px 5px;
+  background: var(--au-inverse-bg);
+  color: var(--au-inverse-fg);
+}
+.cx-reqid { font-family: var(--au-font-mono); font-size: var(--au-fs-label); opacity: 0.8; }
+.cx-notfound { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; padding-block: var(--au-space-8); }
+.cx-banner-list { margin: 8px 0 0; padding-inline-start: 18px; }
+
+/* The editor uses the whole viewport below the top bar. */
+.cx-shell--bleed .au-main { display: flex; flex-direction: column; min-height: 0; }
+.cx-shell--bleed .au-sidelabel { display: none; }
+
+/* ---------- Page pieces ---------- */
+.cx-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding-block: 0 12px;
+}
+.cx-filterbar__search { flex: 1 1 260px; max-width: 420px; min-width: 0; }
+.cx-filterbar__count { margin-inline-start: auto; font-family: var(--au-font-mono); font-size: var(--au-fs-mono); }
+.cx-cell-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cx-cell-title { font-weight: 600; color: var(--au-fg); text-decoration: none; overflow-wrap: anywhere; }
+.cx-cell-title:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.cx-cell-sub { color: var(--au-fg-3); font-size: var(--au-fs-mono); }
+.cx-cell-inline { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cx-skeleton-table { display: flex; flex-direction: column; border-top: 1px solid var(--au-line); }
+.cx-page-skeleton { display: flex; flex-direction: column; gap: 16px; padding-block: var(--au-space-8) 0; }
+.cx-page-skeleton__rows { display: flex; flex-direction: column; margin-top: 24px; border-top: 1px solid var(--au-line); }
+.cx-form { display: flex; flex-direction: column; gap: 16px; }
+.cx-form--tight { gap: 12px; }
+.cx-templates { display: grid; gap: 8px; }
+.cx-template { display: flex; flex-direction: column; gap: 2px; }
+.cx-template__title { font-weight: 600; }
+.cx-template__desc { color: var(--au-fg-3); font-size: var(--au-fs-dense); }
+.cx-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cx-grow { flex: 1 1 auto; min-width: 0; }
+.cx-end { margin-inline-start: auto; }
+.cx-wrap { overflow-wrap: anywhere; }
+.cx-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* ---------- Shortcut sheet ---------- */
+.cx-shortcuts { display: flex; flex-direction: column; gap: 24px; }
+.cx-shortcuts__group { margin: 0 0 8px; font-family: var(--au-font-mono); font-size: var(--au-fs-label); letter-spacing: var(--au-ls-label); text-transform: uppercase; color: var(--au-fg-3); font-weight: 400; }
+.cx-shortcuts__list { margin: 0; border-top: 1px solid var(--au-line); }
+.cx-shortcuts__row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--au-line); font-size: var(--au-fs-dense); }
+.cx-shortcuts__row dt { margin: 0; }
+.cx-shortcuts__row dd { margin: 0; display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+
+/* ---------- Login ---------- */
+.cx-login {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--au-bg);
+  overflow: hidden;
+}
+.cx-login__art { position: absolute; inset: 0; opacity: 0.55; }
+.cx-login__art canvas { width: 100%; height: 100%; display: block; }
+.cx-login__theme { position: absolute; inset-block-start: 16px; inset-inline-end: 16px; z-index: 2; }
+.cx-login__panel {
+  position: relative;
+  z-index: 1;
+  inline-size: min(400px, 100%);
+  padding: 32px;
+  background: var(--au-surface);
+  border: 1px solid var(--au-line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cx-login__brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+.cx-login__wordmark { font-weight: 600; font-size: 14px; }
+.cx-login__product { font-family: var(--au-font-mono); font-size: var(--au-fs-label); letter-spacing: var(--au-ls-label); text-transform: uppercase; color: var(--au-fg-3); padding-inline-start: 10px; border-inline-start: 1px solid var(--au-line-strong); line-height: 1; }
+.cx-login__title { margin: 0; font-family: var(--au-font-display); font-style: italic; font-weight: 400; font-size: 44px; line-height: var(--au-lh-display); letter-spacing: -0.015em; }
+.cx-login__lede { margin: 0 0 16px; color: var(--au-fg-2); }

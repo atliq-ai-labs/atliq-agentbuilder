@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+node_modules/
+ui/dist/
+ui/test-results/
+ui/playwright-report/
+# local run state: the generated secrets key, logs and databases
+.data/
+/data/
+*.egg-info/
+# the console build is copied here; the placeholder page stays in git
+src/atliq_agentbuilder/static/assets/

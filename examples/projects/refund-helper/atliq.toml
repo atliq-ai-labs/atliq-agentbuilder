@@ -1,0 +1,15 @@
+[project]
+kind = "agent"
+name = "refund-helper"
+entrypoint = "refund_helper.agent:agent"
+description = "Checks an order and issues a refund, with approval above a limit (the code project twin of the approval-demo agent)."
+
+[sdk]
+version = "1.0"
+
+[runtime]
+python = ">=3.10"
+memory_mb = 256
+timeout_s = 120
+egress = ["localhost:8810"]
+env = ["TOOLS_URL"]

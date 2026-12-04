@@ -1,0 +1,43 @@
+apiVersion: atliq.agentbuilder/v1
+kind: Agent
+metadata:
+  id: faq-bot
+  name: FAQ bot
+  description: Answers a question from a knowledge base and cites the excerpts it used.
+spec:
+  model: default
+  instructions: |
+    You answer questions using only the excerpts you are given. Cite them as [n].
+    If the excerpts do not answer the question, say that you do not know.
+  input_schema:
+    type: object
+    required: [question]
+    properties:
+      question: {type: string}
+  tools: [search_knowledge]              # a `knowledge` tool: see examples/seed.sh
+  limits: {max_steps: 10, timeout_s: 120}
+  budget:
+    max_total_tokens: 20000
+    on_exceed: raise
+  guardrails:
+    input: [{name: prompt_injection}]
+    output: [{name: pii, config: {action: redact}}]
+    tool_output: [{name: prompt_injection}]      # retrieved text is untrusted
+  workflow:
+    start: search
+    steps:
+      - id: search
+        type: tool
+        tool: search_knowledge
+        args: {query: "{{ input.question }}"}
+        on_error: continue                       # answer "I do not know" when the knowledge base is unreachable
+        next: answer
+      - id: answer
+        type: llm
+        prompt: |
+          Question: {{ input.question }}
+
+          Excerpts:
+          {{ steps.search.output }}
+        next: done
+      - {id: done, type: end, output: {text: "{{ steps.answer.output.text }}"}}

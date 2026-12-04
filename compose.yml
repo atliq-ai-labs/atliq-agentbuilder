@@ -1,0 +1,45 @@
+name: atliq-agentbuilder
+
+services:
+  postgres:
+    image: postgres:16
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: agentbuilder
+      POSTGRES_PASSWORD: agentbuilder
+      POSTGRES_DB: agentbuilder
+    ports: ["5434:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentbuilder"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  atliq-agentbuilder:
+    build: .
+    image: atliq/agentbuilder:local
+    mem_limit: 768m
+    env_file: .env
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports: ["8702:8702"]
+    volumes:
+      - appdata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8702/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  example-tools:
+    build: ./examples/tools-server
+    profiles: ["examples"]
+    mem_limit: 128m
+    ports: ["8810:8810"]
+
+volumes:
+  pgdata:
+  appdata:
