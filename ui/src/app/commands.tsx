@@ -6,6 +6,7 @@ import { api } from "@/api/endpoints";
 import { useAgents } from "@/api/queries";
 import { CommandMenu } from "./CommandMenu";
 import { NewAgentDialog } from "./NewAgentDialog";
+import { platformActive, platformLink } from "@/lib/config";
 import { useAuth } from "./auth";
 import type { AgentTemplate } from "@/spec/templates";
 
@@ -116,6 +117,14 @@ export function CommandsProvider({ children }: { children: ReactNode }) {
     const out: CommandItem[] = [];
     for (const n of NAV_SHORTCUTS) {
       out.push({ id: `go:${n.path}`, title: n.label, hint: n.hint, group: "Go to", shortcut: ["G", n.keys[1].toUpperCase()], keywords: ["page", "open", "go"], onSelect: () => navigate(n.path) });
+    }
+    if (platformActive()) {
+      const open = (path: string) => () => window.location.assign(platformLink(path));
+      out.push(
+        { id: "platform:home", title: "Atliq AI home", hint: "Both products on one page", group: "Products", keywords: ["platform", "home", "overview"], onSelect: open("/") },
+        { id: "platform:rag", title: "Enterprise RAG", hint: "Pipelines and documents", group: "Products", keywords: ["rag", "knowledge", "pipelines", "explorer"], onSelect: open("/rag/ui/pipelines") },
+        { id: "platform:rag-queries", title: "Enterprise RAG: query log", hint: "What was asked and what came back", group: "Products", keywords: ["rag", "queries", "log", "search"], onSelect: open("/rag/ui/queries") },
+      );
     }
     for (const reg of Object.values(registrations)) out.push(...reg.items);
     out.push(

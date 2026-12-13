@@ -21,7 +21,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import exc as sa_exc
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -29,8 +29,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from atliq_agentbuilder import __version__
 from atliq_agentbuilder.api import agents, approvals, conversations, projects, runs, system, tools
 from atliq_agentbuilder.config import Settings
+from atliq_agentbuilder.core.api_reference import api_reference_html
+from atliq_agentbuilder.core.auth import resolve_actor
 from atliq_agentbuilder.core.errors import ApiError, ErrorBody, ErrorResponse
 from atliq_agentbuilder.core.ids import new_id
+from atliq_agentbuilder.core.paths import browser_config, login_redirect, with_base
 from atliq_agentbuilder.db.session import use_selector_loop_on_windows
 from atliq_agentbuilder.platform.context import AppContext
 from atliq_agentbuilder.telemetry.logging import ACCESS_FIELDS, access_log, configure_logging, request_id_var
@@ -38,6 +41,9 @@ from atliq_agentbuilder.telemetry.logging import ACCESS_FIELDS, access_log, conf
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 API_PREFIXES = ("v1/", "auth/", "health", "docs", "openapi.json", "redoc")
 _RUN_PATH = re.compile(r"^/v1/runs/(run_[0-9A-Z]+)")
+_ROOT_ATTR = re.compile(r'((?:src|href)=")/(?!/)')
+_HEAD_OPEN = re.compile(r"<head[^>]*>", re.IGNORECASE)
+_DOCTYPE = re.compile(r"<!doctype[^>]*>", re.IGNORECASE)
 
 use_selector_loop_on_windows()
 
@@ -89,6 +95,20 @@ class RequestContextMiddleware:
             request_id_var.reset(token)
 
 
+class RootPathMiddleware:
+    """Tells the app where it is mounted (the ``root_path`` of the ASGI scope): OpenAPI ``servers``, the docs page
+    and generated URLs include the base path. The gateway strips the prefix from the path before it forwards."""
+
+    def __init__(self, app: Any, base_path: str) -> None:
+        self.app = app
+        self.base_path = base_path
+
+    async def __call__(self, scope: MutableMapping[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] in ("http", "websocket"):
+            scope["root_path"] = self.base_path
+        await self.app(scope, receive, send)
+
+
 def _error_response(
     request: Request,
     status: int,
@@ -108,6 +128,28 @@ def _validation_details(exc: RequestValidationError) -> list[dict[str, str]]:
         loc = [str(p) for p in err["loc"] if p != "body"]
         out.append({"path": ".".join(loc) or "<body>", "message": str(err["msg"])})
     return out
+
+
+def _app_path(request: Request, base: str) -> str:
+    """The request path without the base path (the gateway strips it; a direct call may still carry it)."""
+    path: str = request.scope["path"]
+    if base and (path == base or path.startswith(base + "/")):
+        return path[len(base) :] or "/"
+    return path
+
+
+def render_index(html: str, settings: Settings) -> str:
+    """``index.html`` for this request: root-relative URLs get the base path and the page config is injected, so
+    the same build serves ``/`` standalone and ``/builder`` behind the gateway."""
+    if settings.base_path:
+        html = _ROOT_ATTR.sub(lambda m: f"{m.group(1)}{settings.base_path}/", html)
+    config = json.dumps(browser_config(settings), separators=(",", ":")).replace("<", chr(92) + "u003c")
+    script = f"<script>window.__ATLIQ__={config};</script>"
+    for pattern in (_HEAD_OPEN, _DOCTYPE):
+        match = pattern.search(html)
+        if match:
+            return html[: match.end()] + script + html[match.end() :]
+    return script + html
 
 
 def create_app(
@@ -145,10 +187,13 @@ def create_app(
             "calls of spec agents."
         ),
         lifespan=lifespan,
+        docs_url=None,
         redoc_url=None,
     )
     app.state.settings = cfg
     app.add_middleware(RequestContextMiddleware)
+    if cfg.base_path:
+        app.add_middleware(RootPathMiddleware, base_path=cfg.base_path)
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError) -> JSONResponse:
@@ -201,6 +246,19 @@ def create_app(
         app.include_router(module.router)
     app.include_router(tools.secrets_router)
 
+    @app.get("/docs", include_in_schema=False)
+    async def api_reference() -> Response:
+        """The API reference: one self-contained page (nothing is loaded from another host, so it works offline)."""
+        page = api_reference_html(
+            openapi_url=with_base(cfg.base_path, "/openapi.json"),
+            title=f"{app.title} - API reference",
+            name="Atliq AgentBuilder",
+            home_url=cfg.platform_url.rstrip("/") + "/"
+            if cfg.platform_url
+            else with_base(cfg.base_path, "/"),
+        )
+        return HTMLResponse(page)
+
     @app.get("/{full_path:path}", include_in_schema=False)
     async def console(full_path: str, request: Request) -> Response:
         """The console (a single-page app): files of the static build, else ``index.html``."""
@@ -211,8 +269,19 @@ def create_app(
             return FileResponse(target)
         index = STATIC_DIR / "index.html"
         if index.is_file():
-            return FileResponse(index, media_type="text/html")
-        return Response("The console is not built. API reference: /docs", media_type="text/plain")
+            if cfg.platform_login_url and await resolve_actor(request) is None:
+                # behind the platform the one sign-in lives there; come back to this page afterwards
+                path = "/" if full_path.rstrip("/") == "login" else _app_path(request, cfg.base_path)
+                query = f"?{request.url.query}" if request.url.query and path != "/" else ""
+                return RedirectResponse(
+                    login_redirect(cfg.platform_login_url, with_base(cfg.base_path, path) + query), 303
+                )
+            page = render_index(index.read_text(encoding="utf-8"), cfg)
+            return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+        return Response(
+            f"The console is not built. API reference: {with_base(cfg.base_path, '/docs')}",
+            media_type="text/plain",
+        )
 
     return app
 

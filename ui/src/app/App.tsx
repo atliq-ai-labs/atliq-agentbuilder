@@ -2,6 +2,7 @@ import { lazy } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { isApiError } from "@/api/errors";
+import { basePath } from "@/lib/config";
 import { AuthProvider } from "./auth";
 import { Layout, NotFoundPage } from "./Layout";
 
@@ -32,7 +33,7 @@ export function createQueryClient(): QueryClient {
 export function App({ client = createQueryClient() }: { client?: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
-      <BrowserRouter>
+      <BrowserRouter basename={basePath() || undefined}>
         <AppRoutes />
       </BrowserRouter>
     </QueryClientProvider>

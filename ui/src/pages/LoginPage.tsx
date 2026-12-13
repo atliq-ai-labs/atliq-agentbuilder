@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { Button, FormField, Halftone, Input, Mark, ThemeToggle } from "@atliq/ui";
 import { isApiError } from "@/api/errors";
-import { useAuth } from "@/app/auth";
+import { PlatformSignIn, useAuth } from "@/app/auth";
+import { platformOwnsSignIn } from "@/lib/config";
 import { useDocumentTitle } from "@/components/common";
 
 function safeNext(raw: string | null): string {
@@ -25,6 +26,7 @@ export default function LoginPage() {
   }, []);
 
   if (status === "authenticated") return <Navigate to={safeNext(params.get("next"))} replace />;
+  if (platformOwnsSignIn()) return <PlatformSignIn next={safeNext(params.get("next"))} />;
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();

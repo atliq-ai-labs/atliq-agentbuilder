@@ -5,6 +5,9 @@ import { api } from "@/api/endpoints";
 import { setUnauthorizedHandler } from "@/api/client";
 import { isApiError } from "@/api/errors";
 import { qk } from "@/api/queries";
+import { platformLoginHref, platformOwnsSignIn, platformLink, withBase } from "@/lib/config";
+import { CSRF_HEADER } from "@/api/client";
+import { redirect } from "@/lib/navigate";
 import { hasSessionHint, setSessionHint } from "@/lib/storage";
 import type { Session } from "@/api/types";
 
@@ -23,7 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryKey: qk.me,
     queryFn: async () => {
       // never signed in on this browser: no session to look for, and no failed request to log
-      if (!hasSessionHint()) return null;
+      // (behind the platform the session cookie belongs to the platform, so the hint says nothing)
+      if (!hasSessionHint() && !platformOwnsSignIn()) return null;
       try {
         const session = await api.me();
         setSessionHint(true);
@@ -58,7 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const logout = useCallback(async () => {
     try {
-      await api.logout();
+      if (platformOwnsSignIn()) {
+        // the one sign-in is the platform's: its /logout clears the shared cookie (and answers with a redirect)
+        await fetch(platformLink("/logout"), { method: "POST", headers: { ...CSRF_HEADER }, credentials: "same-origin", redirect: "manual" }).catch(() => undefined);
+      } else {
+        await api.logout();
+      }
     } finally {
       client.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
       client.setQueryData(qk.me, null);
@@ -83,9 +92,24 @@ export function RequireAuth({ children, fallback }: { children: ReactNode; fallb
   const { status } = useAuth();
   const location = useLocation();
   if (status === "loading") return <>{fallback}</>;
+  if (status === "anonymous" && platformOwnsSignIn()) return <PlatformSignIn />;
   if (status === "anonymous") {
     const next = `${location.pathname}${location.search}`;
     return <Navigate to={next === "/" || next === "/agents" ? "/login" : `/login?next=${encodeURIComponent(next)}`} replace />;
   }
   return <>{children}</>;
+}
+
+/** Sends the browser to the platform sign-in and back to this page afterwards. */
+export function PlatformSignIn({ next }: { next?: string }) {
+  const location = useLocation();
+  const target = platformLoginHref(withBase(next ?? `${location.pathname}${location.search}`));
+  useEffect(() => {
+    redirect(target);
+  }, [target]);
+  return (
+    <p className="au-muted" role="status">
+      Taking you to the sign-in. <a href={target}>Continue</a>
+    </p>
+  );
 }

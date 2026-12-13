@@ -1,3 +1,4 @@
+import { basePath } from "@/lib/config";
 import { ApiError, errorFromResponse } from "./errors";
 import type { Routes } from "./schema";
 
@@ -14,13 +15,21 @@ export type CallOptions<K extends RouteKey> = PathOpt<K> & QueryOpt<K> & BodyOpt
 
 export type ResponseOf<K extends RouteKey> = Field<K, "response">;
 
-let apiBase = "";
+let apiBase: string | null = null;
 let onUnauthorized: (() => void) | null = null;
 
-/** Sets a base URL for API calls (empty means same origin). Used by tests. */
-export function setApiBase(base: string): void {
-  apiBase = base.replace(/\/$/, "");
+/** Sets a base URL for API calls (empty means same origin). Without it calls go below the base path the backend
+ * injected into the page ("" standalone, "/builder" behind the platform gateway). Used by tests. */
+export function setApiBase(base: string | null): void {
+  apiBase = base === null ? null : base.replace(/\/$/, "");
 }
+
+function currentBase(): string {
+  return apiBase ?? basePath();
+}
+
+/** Proof of origin for state-changing calls: the server requires it when the browser authenticates with the platform cookie. */
+export const CSRF_HEADER = { "X-Requested-By": "atliq-console" } as const;
 
 /** Registers the handler that runs when any call (except login) answers 401. */
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
@@ -54,13 +63,13 @@ export function buildQuery(query: Record<string, unknown> | undefined): string {
 export function apiUrl<K extends RouteKey>(key: K, options?: Pick<CallOptions<K>, "path" | "query">): string {
   const { template } = splitKey(key);
   const opts = (options ?? {}) as { path?: Record<string, string | number>; query?: Record<string, unknown> };
-  return `${apiBase}${fillPath(template, opts.path)}${buildQuery(opts.query)}`;
+  return `${currentBase()}${fillPath(template, opts.path)}${buildQuery(opts.query)}`;
 }
 
 async function send(key: string, options: Record<string, unknown>): Promise<Response> {
   const { method } = splitKey(key);
   const url = apiUrl(key as RouteKey, options as never);
-  const headers: Record<string, string> = { Accept: "application/json", ...((options.headers as Record<string, string> | undefined) ?? {}) };
+  const headers: Record<string, string> = { Accept: "application/json", ...CSRF_HEADER, ...((options.headers as Record<string, string> | undefined) ?? {}) };
   let body: BodyInit | undefined;
   if (options.body instanceof FormData) {
     body = options.body;
@@ -111,7 +120,7 @@ export async function callBlob<K extends RouteKey>(key: K, options?: CallOptions
 export async function openStream(path: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${apiBase}${path}`, { headers: { Accept: "text/event-stream", ...headers }, credentials: "same-origin", signal });
+    response = await fetch(`${currentBase()}${path}`, { headers: { Accept: "text/event-stream", ...headers }, credentials: "same-origin", signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError(0, "NETWORK_ERROR", "The connection was lost.");

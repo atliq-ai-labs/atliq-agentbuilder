@@ -4,6 +4,17 @@ All notable changes to Atliq AgentBuilder. The project follows semantic versioni
 
 ## [Unreleased]
 
+- Platform mode (all of it off unless configured; standalone behaves as before): `BASE_PATH` mounts the service below a
+  prefix such as `/builder` (links, redirects, cookie path, OpenAPI `servers`, docs, console routes and API and event-stream
+  URLs); the console build is the same at `/` and below a prefix, because the backend injects the base path and the platform
+  settings into `index.html` at request time. `PLATFORM_SESSION_KEY` makes the service accept the platform's `atliq_session`
+  cookie (the user and roles come from the token), with a CSRF rule for state-changing calls made with that cookie.
+  `PLATFORM_LOGIN_URL` sends an anonymous browser to the platform sign-in. `PLATFORM_URL` adds the product switcher and
+  cross-product links: a pipeline picker on the knowledge tool form, a form prefilled from `?new=knowledge&collection=`, and
+  an "Open in query log" link on knowledge tool calls. See `docs/operations.md`, "Behind the platform".
+- The end-to-end run for the console can also run below `/builder` behind a small path-stripping proxy (`e2e/base-proxy.mjs`),
+  and its sign-in helper sets the browser hint the console now expects.
+
 - Built on the corrected SDK: an approval edit needs the original roles and separation of duties, budget windows work with
   `Workflow.from_spec`, runners keep the proxy variables, the RAG client sends `traceparent`, exports list secrets by
   name only and price the resolved model name. The platform's own workarounds for these were removed.

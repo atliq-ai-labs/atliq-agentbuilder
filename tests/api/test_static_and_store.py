@@ -28,7 +28,7 @@ async def test_the_console_is_served_with_a_single_page_fallback(platform: Any, 
         assert (await c.get("/auth/unknown")).json()["error"]["code"] == "NOT_FOUND"
         assert (await c.get("/health")).json()["status"] == "ok"
         docs = await c.get("/docs")
-        assert docs.status_code == 200 and "swagger" in docs.text.lower()
+        assert docs.status_code == 200 and "API reference" in docs.text and "jsdelivr" not in docs.text
         spec = await c.get("/openapi.json")
         assert spec.status_code == 200 and spec.json()["info"]["title"] == "Atliq AgentBuilder API"
         escaped = await c.get("/%2e%2e/%2e%2e/pyproject.toml")

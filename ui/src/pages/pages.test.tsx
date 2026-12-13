@@ -127,3 +127,28 @@ describe("run detail", () => {
     expect(await screen.findAllByText(/Rendered input|Output|Messages|Tool calls/)).not.toHaveLength(0);
   });
 });
+
+describe("run detail, tool steps", () => {
+  it("names the tool a step called and shows the query log link without opening the details", async () => {
+    window.__ATLIQ__ = { basePath: "", platformUrl: "/", ragUrl: "/rag" };
+    try {
+      mock = await installMockApi({ history: "small" });
+      const { api } = await import("@/api/endpoints");
+      const runs = await api.runs.list({ limit: 50 });
+      let found: { id: string } | null = null;
+      for (const run of runs.data) {
+        const steps = await api.runs.steps(run.id);
+        const hit = steps.data.find((st) => st.type === "tool" && (st.tool_calls ?? []).some((c) => c.tool_type === "knowledge"));
+        if (hit) {
+          found = run;
+          break;
+        }
+      }
+      expect(found).not.toBeNull();
+      await renderApp(`/runs/${(found as { id: string }).id}`);
+      expect(await screen.findByTestId("open-query-log", undefined, { timeout: 8000 })).toBeVisible();
+    } finally {
+      delete window.__ATLIQ__;
+    }
+  });
+});

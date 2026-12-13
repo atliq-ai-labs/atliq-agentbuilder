@@ -2,10 +2,12 @@ import { expect, type APIRequestContext, type Locator, type Page } from "@playwr
 
 export const API_KEY = process.env.E2E_API_KEY ?? "ab-dev-key-0001";
 
-/** Signs in through the session endpoint, so the browser context holds the HttpOnly cookie. */
+/** Signs in through the session endpoint, so the browser context holds the HttpOnly cookie. The console only asks the
+ * service for the session of a browser that has signed in before (a hint in local storage), so the hint is set too. */
 export async function login(page: Page): Promise<void> {
   const response = await page.request.post("/auth/login", { data: { user: "admin", password: "admin" } });
   expect(response.ok()).toBeTruthy();
+  await page.addInitScript(() => localStorage.setItem("atliq:signed-in", "1"));
 }
 
 export async function apiPost<T>(request: APIRequestContext, url: string, data: unknown, headers: Record<string, string> = {}): Promise<{ status: number; body: T }> {

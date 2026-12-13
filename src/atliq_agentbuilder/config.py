@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from atliq_agentbuilder import __version__
+from atliq_agentbuilder.core.paths import PathError, check_url_setting, normalize_base_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _KEY_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -47,6 +48,12 @@ def parse_api_keys(raw: str) -> tuple[ApiKey, ...]:
     if len(set(names)) != len(names):
         raise ConfigError("API_KEYS names must be unique")
     return tuple(keys)
+
+
+def decode_key(raw: str) -> bytes:
+    """Base64 in the standard or the URL-safe alphabet, padding optional."""
+    text = raw.strip().replace("-", "+").replace("_", "/")
+    return base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
 
 
 def _roles(raw: str) -> tuple[str, ...]:
@@ -123,6 +130,12 @@ class Settings:
     find_links: str = field(default_factory=lambda: str(REPO_ROOT / "wheels"))
     project_build_timeout_s: int = 900
     cookie_secure: bool = False
+    # platform (all empty = standalone)
+    base_path: str = ""
+    platform_url: str = ""
+    platform_login_url: str = ""
+    platform_session_key: str = ""
+    rag_internal_url: str = ""
 
     version: str = __version__
 
@@ -147,6 +160,27 @@ class Settings:
             return None
         return base64.b64decode(self.principal_signing_key)
 
+    @property
+    def platform_key_bytes(self) -> bytes | None:
+        """The key the platform signs its session cookie with; without it platform cookies are not accepted."""
+        if not self.platform_session_key:
+            return None
+        return decode_key(self.platform_session_key)
+
+    @property
+    def rag_url(self) -> str:
+        """Where Enterprise RAG sits below the platform origin (empty standalone)."""
+        return f"{self.platform_url.rstrip('/')}/rag" if self.platform_url else ""
+
+    @property
+    def session_cookie_name(self) -> str:
+        """The console's own cookie. Next to the platform (which owns ``atliq_session``) it gets another name."""
+        return "atliq_builder_session" if (self.base_path or self.platform_session_key) else "atliq_session"
+
+    @property
+    def cookie_path(self) -> str:
+        return self.base_path or "/"
+
     def repr_safe(self) -> dict[str, object]:
         """A description for logs and diagnostics that never includes secrets."""
         return {
@@ -169,6 +203,21 @@ class Settings:
                 raise ConfigError("PRINCIPAL_SIGNING_KEY must be base64") from exc
             if len(key) < 32:
                 raise ConfigError("PRINCIPAL_SIGNING_KEY must decode to at least 32 bytes")
+        platform_key = e.get("PLATFORM_SESSION_KEY", "").strip()
+        if platform_key:
+            try:
+                decoded = decode_key(platform_key)
+            except (binascii.Error, ValueError) as exc:
+                raise ConfigError("PLATFORM_SESSION_KEY must be base64") from exc
+            if len(decoded) < 32:
+                raise ConfigError("PLATFORM_SESSION_KEY must decode to at least 32 bytes")
+        try:
+            base_path = normalize_base_path(e.get("BASE_PATH", ""))
+            platform_url = check_url_setting("PLATFORM_URL", e.get("PLATFORM_URL", ""))
+            platform_login_url = check_url_setting("PLATFORM_LOGIN_URL", e.get("PLATFORM_LOGIN_URL", ""))
+            rag_internal_url = check_url_setting("RAG_INTERNAL_URL", e.get("RAG_INTERNAL_URL", ""))
+        except PathError as exc:
+            raise ConfigError(str(exc)) from exc
         mode = (e.get("LLM_MODE", "mock").strip() or "mock").lower()
         if mode not in ("mock", "live"):
             raise ConfigError("LLM_MODE must be mock or live")
@@ -207,4 +256,9 @@ class Settings:
             find_links=e.get("UV_FIND_LINKS", "").strip() or defaults.find_links,
             project_build_timeout_s=_int(e, "PROJECT_BUILD_TIMEOUT_S", 900, 10),
             cookie_secure=_bool(e, "COOKIE_SECURE", False),
+            base_path=base_path,
+            platform_url=platform_url,
+            platform_login_url=platform_login_url,
+            platform_session_key=platform_key,
+            rag_internal_url=rag_internal_url.rstrip("/"),
         )

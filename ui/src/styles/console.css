@@ -117,3 +117,57 @@ html { scrollbar-gutter: stable; }
 .cx-login__product { font-family: var(--au-font-mono); font-size: var(--au-fs-label); letter-spacing: var(--au-ls-label); text-transform: uppercase; color: var(--au-fg-3); padding-inline-start: 10px; border-inline-start: 1px solid var(--au-line-strong); line-height: 1; }
 .cx-login__title { margin: 0; font-family: var(--au-font-display); font-style: italic; font-weight: 400; font-size: 44px; line-height: var(--au-lh-display); letter-spacing: -0.015em; }
 .cx-login__lede { margin: 0 0 16px; color: var(--au-fg-2); }
+
+/* Product switcher (shown when the platform is configured): next to the wordmark, like the one of Enterprise RAG. */
+.cx-switch-slot { display: inline-flex; align-items: center; }
+.cx-switch { display: inline-flex; }
+.cx-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--au-control-h-sm);
+  padding-inline: 10px 6px;
+  border-inline-start: 1px solid var(--au-line-strong);
+  color: var(--au-fg-3);
+  font-family: var(--au-font-mono);
+  font-size: var(--au-fs-label);
+  letter-spacing: var(--au-ls-label);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  list-style: none;
+}
+.cx-switch__btn::-webkit-details-marker { display: none; }
+.cx-switch__btn::after {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  margin-block-start: -3px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.cx-switch__btn:hover,
+.cx-switch[open] > .cx-switch__btn { color: var(--au-fg); }
+.cx-switch__btn:focus-visible { outline: 2px solid var(--au-fg); outline-offset: 2px; }
+.cx-switch .au-menu { inset-inline-start: 0; inset-inline-end: auto; min-inline-size: 220px; }
+/* The switcher names the product, so the kit's static product label steps aside. */
+.au-topbar__inner:has(.cx-switch) .au-topbar__product { display: none; }
+@media (max-width: 640px) {
+  .au-topbar__inner:has(.cx-switch) .au-topbar__wordmark { display: none; }
+  .cx-switch .au-menu { position: fixed; inset-inline: var(--au-gutter); inset-block-start: var(--au-topbar-h); max-inline-size: none; }
+}
+.cx-switch .au-menu__item[aria-current="page"]::before {
+  content: "";
+  inline-size: 11px;
+  block-size: 11px;
+  background: currentColor;
+  clip-path: var(--au-g-check);
+  flex: none;
+}
+
+/* The API key secret created inside the tool drawer. */
+.cx-inline-secret { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--au-line); }
+.cx-inline-secret__actions { display: flex; gap: 8px; }
+.cx-toolname::before { content: "· "; }

@@ -44,6 +44,54 @@ HTTPS) and `UV_FIND_LINKS` (where project builds find the SDK wheel; `/app/wheel
 Generate keys with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` (secrets)
 and `python -c "import base64,os; print(base64.b64encode(os.urandom(32)).decode())"` (principal signing).
 
+## Behind the platform
+
+The service runs on its own. Set these variables to run it as one product of the Atliq AI platform, behind the gateway
+(which strips the `/builder` prefix before it forwards, and sets `X-Forwarded-*`). With all of them empty nothing changes.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BASE_PATH` | empty | Where the service is mounted: empty, or a path such as `/builder`. Every URL the service emits carries it: HTML and redirects, the cookie `Path`, OpenAPI `servers` and the docs page, the console routes and the API and event-stream calls of the console. The service still serves its routes at their unprefixed paths. |
+| `PLATFORM_SESSION_KEY` | empty | Base64 of at least 32 bytes, shared with the platform and Enterprise RAG. Set: the `atliq_session` cookie of the platform is accepted next to API keys and the console's own cookie (never in place of a bearer key). Empty: platform cookies are ignored. |
+| `PLATFORM_LOGIN_URL` | empty | Where a browser without a session is sent (`303` to `<url>?next=<prefixed path>`); the console's own sign-in page then redirects there too. Empty: the console's own sign-in, as standalone. |
+| `PLATFORM_URL` | empty | The platform home (`/` behind the gateway). Set: the wordmark links to it, the top bar gets the product switcher, the command palette lists both products, and the cross-product links below appear. |
+| `RAG_INTERNAL_URL` | empty | Enterprise RAG as this service reaches it inside the network (`http://rag:8701`). Offered to the console as the `base_url` of a knowledge tool. |
+
+Behind a proxy that terminates TLS also set `COOKIE_SECURE=true` and `FORWARDED_ALLOW_IPS` (read by uvicorn: the addresses
+whose `X-Forwarded-Proto` and `X-Forwarded-For` it trusts; `*` is acceptable when the service is reachable only from the
+gateway).
+
+**Sign-in.** The platform signs the cookie with the SDK (`PrincipalSigner`, issuer `atliq-platform`, 12 hours). The service
+verifies it (`verify_principal`) on every request: a wrong key, issuer or signature, an expired token or one without a subject
+is no session. The user name of the token is the actor and its roles are the roles used for approvals (instead of
+`UI_ROLES`). The console's own cookie is called `atliq_builder_session` (path `BASE_PATH`) whenever `BASE_PATH` or
+`PLATFORM_SESSION_KEY` is set, so it never collides with the platform's.
+
+**CSRF.** A state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) that is authenticated by the platform cookie must carry
+a non-empty `X-Requested-By` header (the console sends one on every call) or an `Origin` whose host equals the request's
+`Host` (or `X-Forwarded-Host`); otherwise `403 FORBIDDEN`. Bearer keys and the console's own cookie (same site: strict) are
+not subject to it. Reads are never checked.
+
+**One console build.** `index.html` is rewritten on every request: root-relative `src` and `href` attributes get the base
+path, and `<script>window.__ATLIQ__={...}</script>` is inserted with `basePath`, `platformUrl`, `platformLoginUrl`, `ragUrl`
+and `ragInternalUrl` (never a secret). The router basename, the API client and the lazily loaded chunks read it; stylesheets
+use relative URLs. `make ui` is therefore the same build for both.
+
+**Cross-product features** (need `PLATFORM_URL`):
+
+* The knowledge tool form lists the pipelines of Enterprise RAG (`GET <platform>/rag/v1/collections`, same origin, with the
+  session cookie) and fills the pipeline, the service URL (`RAG_INTERNAL_URL`) and a suggested name and secret name. If that
+  call fails the form keeps its free-text fields.
+* `/tools?new=knowledge&collection=<pipeline>` opens the new-tool drawer with those values (the link of the pipeline page of
+  Enterprise RAG, "Use in an agent").
+* A knowledge tool call in the run detail has an "Open in query log" link to
+  `/rag/ui/queries?pipeline=<collection>&q=<query>`.
+* Sign out goes through the platform (`POST /logout`), which clears the shared cookie.
+
+To try it without the platform: run the service with `BASE_PATH=/builder PLATFORM_URL=/ PLATFORM_LOGIN_URL=/login
+PLATFORM_SESSION_KEY=...` behind `ui/e2e/base-proxy.mjs`, which strips the prefix like the gateway and stands in for the
+platform sign-in and the pipeline list (`npx playwright test e2e/base-path.spec.ts`, see `ui/playwright.config.ts`).
+
 ## Models
 
 `config/models.yaml` maps aliases to endpoints (`provider: openai_compatible` or `mock`, `base_url`, `api_key_env`, `model`,

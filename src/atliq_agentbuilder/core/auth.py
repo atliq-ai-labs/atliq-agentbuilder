@@ -12,7 +12,10 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
+from atliq.agents import verify_principal
+from atliq.errors import InvalidPrincipal
 from fastapi import Depends, Request
 from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 
@@ -22,7 +25,10 @@ from atliq_agentbuilder.core.errors import ApiError, unauthorized
 from atliq_agentbuilder.db import repositories as repo
 
 SESSION_COOKIE = "atliq_session"
+PLATFORM_COOKIE = "atliq_session"  # the platform's sign-in cookie (same name, another format and issuer)
+PLATFORM_ISSUER = "atliq-platform"
 SESSION_TTL_S = 12 * 3600
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 bearer_scheme = HTTPBearer(auto_error=False, description="An API key from `API_KEYS`.", scheme_name="ApiKey")
 cookie_scheme = APIKeyCookie(
@@ -32,11 +38,12 @@ cookie_scheme = APIKeyCookie(
 
 @dataclass(frozen=True)
 class Actor:
-    """Who is calling: an API key (``kind="key"``) or the console account (``kind="session"``)."""
+    """Who is calling: an API key (``kind="key"``), the console account (``kind="session"``) or a platform sign-in
+    (``kind="platform"``: the name and roles come from the signed cookie)."""
 
     name: str
     roles: tuple[str, ...] = ()
-    kind: Literal["key", "session"] = "key"
+    kind: Literal["key", "session", "platform"] = "key"
     session_id: str | None = None
     session_exp: float | None = None
 
@@ -101,8 +108,13 @@ def check_password(settings: Settings, user: str, password: str) -> bool:
 
 
 def authenticate(
-    settings: Settings, secret_box: SecretBox, authorization: str | None, cookie: str | None
+    settings: Settings,
+    secret_box: SecretBox,
+    authorization: str | None,
+    cookie: str | None,
+    platform_cookie: str | None = None,
 ) -> Actor | None:
+    """An API key, else the platform cookie (when ``PLATFORM_SESSION_KEY`` is set), else the console's own cookie."""
     if authorization:
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() == "bearer" and token:
@@ -110,7 +122,17 @@ def authenticate(
                 if hmac.compare_digest(key.key.encode(), token.strip().encode()):
                     return Actor(key.name, key.roles, "key")
         return None
-    if cookie:
+    platform_key = settings.platform_key_bytes
+    if platform_cookie and platform_key:
+        try:
+            principal = verify_principal(
+                platform_cookie, platform_key, max_age_s=SESSION_TTL_S, issuer=PLATFORM_ISSUER
+            )
+        except InvalidPrincipal:
+            pass
+        else:
+            return Actor(principal.id, tuple(principal.roles), "platform")
+    if cookie and not settings.platform_login_url:  # behind the platform its sign-in is the only one
         body = verify_session(secret_box.signing_key("session"), cookie)
         if body is not None and body.get("user") == settings.ui_user:
             sid = body.get("sid")
@@ -119,25 +141,52 @@ def authenticate(
     return None
 
 
+def csrf_ok(request: Request) -> bool:
+    """A state-changing request that rides on a platform cookie must be one a page of this origin made: it carries
+    ``X-Requested-By`` (a custom header cannot be sent cross-site without a preflight) or its ``Origin`` is this host."""
+    if request.headers.get("x-requested-by", "").strip():
+        return True
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    netloc = urlsplit(origin).netloc.lower()
+    hosts = {request.headers.get("host", "").lower(), request.headers.get("x-forwarded-host", "").lower()}
+    return bool(netloc) and netloc in hosts
+
+
+async def resolve_actor(request: Request) -> Actor | None:
+    """The caller of a request, or None (revoked sessions count as nobody). Does not apply the CSRF rule."""
+    ctx = request.app.state.ctx
+    cookies = request.cookies
+    actor = authenticate(
+        ctx.settings,
+        ctx.secret_box,
+        request.headers.get("authorization"),
+        cookies.get(ctx.settings.session_cookie_name),
+        cookies.get(PLATFORM_COOKIE),
+    )
+    if actor is not None and actor.kind == "session" and actor.session_id is not None:
+        async with ctx.db.session() as s:
+            if await repo.session_revoked(s, actor.session_id):
+                return None
+    return actor
+
+
 async def get_actor(
     request: Request,
     _bearer: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
     _cookie: Annotated[str | None, Depends(cookie_scheme)] = None,
 ) -> Actor:
-    """Dependency of every ``/v1`` route: the caller, or 401."""
-    ctx = request.app.state.ctx
-    actor = authenticate(
-        ctx.settings,
-        ctx.secret_box,
-        request.headers.get("authorization"),
-        request.cookies.get(SESSION_COOKIE),
-    )
+    """Dependency of every ``/v1`` route: the caller, or 401 (403 for a platform cookie without the CSRF proof)."""
+    actor = await resolve_actor(request)
     if actor is None:
         raise unauthorized()
-    if actor.kind == "session" and actor.session_id is not None:
-        async with ctx.db.session() as s:
-            if await repo.session_revoked(s, actor.session_id):
-                raise unauthorized()
+    if actor.kind == "platform" and request.method not in SAFE_METHODS and not csrf_ok(request):
+        raise ApiError(
+            403,
+            "FORBIDDEN",
+            "State-changing requests made with the platform session need an X-Requested-By header",
+        )
     request.state.key_name = actor.name
     return actor
 

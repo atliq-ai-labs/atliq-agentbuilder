@@ -4,6 +4,8 @@ import { Badge, Banner, Button, ConfirmDialog, DataTable, Drawer, EmptyState, Fo
 import { api } from "@/api/endpoints";
 import { errorMessage, isApiError, type ErrorDetail } from "@/api/errors";
 import { qk, useSecrets, useTools } from "@/api/queries";
+import { defaultSecretName, suggestSecretName, suggestToolName, useRagPipelines } from "@/api/rag";
+import { getConfig } from "@/lib/config";
 import type { SecretInfo, Tool, ToolTestResult, ToolType } from "@/api/types";
 import { ErrorState, Mono, TableSkeleton, TimeAgo, useDocumentTitle } from "@/components/common";
 import { JsonField, KeyValueRows, NumberField, TagInput } from "@/editor/ui/forms";
@@ -43,6 +45,23 @@ function blankDraft(type: ToolType): Draft {
   return { name: "", type, description: "", config, input_schema: type === "rest" ? { type: "object", properties: {}, additionalProperties: false } : undefined };
 }
 
+/** What the drawer starts from when it is opened by a link: `?new=knowledge&collection=<pipeline>`. */
+export interface Prefill {
+  type: ToolType;
+  collection: string;
+}
+
+/** The draft of a new tool; a knowledge tool for a pipeline comes with the in-network service URL and a suggested name. */
+export function draftFor(prefill: Prefill, secretNames: string[] = []): Draft {
+  const draft = blankDraft(prefill.type);
+  if (prefill.type !== "knowledge" || !prefill.collection) return draft;
+  const { ragInternalUrl } = getConfig();
+  draft.name = suggestToolName(prefill.collection);
+  draft.description = `Searches the ${prefill.collection} pipeline of Enterprise RAG.`;
+  draft.config = { base_url: ragInternalUrl, api_key_secret: defaultSecretName(prefill.collection, secretNames), collection: prefill.collection, top_k: 5 };
+  return draft;
+}
+
 // ------------------------------------------------------------------------------------------------ form
 
 function SwitchRow({ description, ...props }: SwitchProps & { description?: string }) {
@@ -50,6 +69,49 @@ function SwitchRow({ description, ...props }: SwitchProps & { description?: stri
     <div className="cx-switchrow">
       <Switch {...props} />
       {description ? <p className="cx-help">{description}</p> : null}
+    </div>
+  );
+}
+
+/** Creates the API key secret of a knowledge tool without leaving the drawer, then selects it. */
+function InlineSecret({ name: initial, onStored }: { name: string; onStored: (name: string) => void }) {
+  const client = useQueryClient();
+  const { toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(initial);
+  const [value, setValue] = useState("");
+  useEffect(() => setName(initial), [initial]);
+  const valid = SECRET_PATTERN.test(name);
+  const put = useMutation({
+    mutationFn: () => api.secrets.put(name, value),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: qk.secrets });
+      toast({ title: "Secret stored", message: `${name} is encrypted at rest. Its value is not shown again.` });
+      onStored(name);
+      setValue("");
+      setOpen(false);
+    },
+    onError: (e) => toast({ kind: "error", title: "Could not store the secret", message: errorMessage(e) }),
+  });
+  if (!open) {
+    return (
+      <div>
+        <Button type="button" variant="secondary" size="sm" onClick={() => setOpen(true)}>Create a secret here</Button>
+      </div>
+    );
+  }
+  return (
+    <div className="cx-inline-secret" role="group" aria-label="Create the API key secret">
+      <FormField label="Secret name" error={name && !valid ? "Use letters, digits and _, starting with a letter or _." : undefined}>
+        <Input mono value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+      </FormField>
+      <FormField label="Enterprise RAG API key" help="Stored encrypted; not shown again.">
+        <Input mono type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+      </FormField>
+      <div className="cx-inline-secret__actions">
+        <Button type="button" size="sm" loading={put.isPending} disabled={!valid || !value} onClick={() => put.mutate()}>Store and use</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
     </div>
   );
 }
@@ -65,6 +127,36 @@ function ToolForm({ draft, onChange, creating, errors, secrets }: { draft: Draft
   const ctx = useMemo(() => ({ ...NO_CONTEXT, extra: [{ root: "secrets", keys: secrets.map((s) => s.name) }] }), [secrets]);
   const retry = asRecord(cfg.retry);
   const err = (path: string) => errors[path];
+  // Pipelines of Enterprise RAG, when the platform is there; otherwise the free-text fields stay.
+  const pipelines = useRagPipelines();
+  const { ragInternalUrl } = getConfig();
+  const collection = String(cfg.collection ?? "");
+  const suggestedSecret = collection ? suggestSecretName(collection) : "";
+  const hasSuggested = secrets.some((s) => s.name === suggestedSecret);
+  const secretHelp = !secrets.length
+    ? `No secrets yet.${suggestedSecret ? ` Suggested name: ${suggestedSecret}.` : ""} Create one below.`
+    : suggestedSecret && !hasSuggested && !cfg.api_key_secret
+      ? `The secret that holds the service API key. Suggested name: ${suggestedSecret}; create it below.`
+      : "The secret that holds the service API key.";
+  const needsSecret = !cfg.api_key_secret || !secrets.some((s) => s.name === cfg.api_key_secret) || (!!suggestedSecret && !hasSuggested);
+  const pipelinesDown = getConfig().ragUrl !== "" && pipelines.isError;
+  // A new knowledge tool starts with a secret that exists (the secrets list may arrive after the drawer opens).
+  const secretNames = secrets.map((s) => s.name).join("|");
+  useEffect(() => {
+    if (!creating || draft.type !== "knowledge" || cfg.api_key_secret) return;
+    const fallback = defaultSecretName(collection, secrets.map((s) => s.name));
+    if (fallback) onChange({ ...draft, config: { ...cfg, api_key_secret: fallback } });
+    // only when the list of secrets or the pipeline changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [secretNames, collection, creating, draft.type]);
+  const choosePipeline = (name: string) => {
+    const next: Config = { ...cfg, collection: name };
+    if (!name) delete next.collection;
+    if (ragInternalUrl) next.base_url = ragInternalUrl;
+    const secret = defaultSecretName(name, secrets.map((s) => s.name));
+    if (secret && (!cfg.api_key_secret || secrets.some((s) => s.name === suggestSecretName(name)))) next.api_key_secret = secret;
+    onChange({ ...draft, name: creating && !draft.name && name ? suggestToolName(name) : draft.name, config: next });
+  };
   const nameError = creating && draft.name && !NAME_PATTERN.test(draft.name) ? "Start with a letter; use letters, digits, - and _ (up to 64)." : err("name");
   return (
     <form className="cx-form" onSubmit={(e) => e.preventDefault()} aria-label="Tool definition">
@@ -115,16 +207,28 @@ function ToolForm({ draft, onChange, creating, errors, secrets }: { draft: Draft
       ) : null}
       {draft.type === "knowledge" ? (
         <>
-          <FormField label="Service URL" required error={err("config.base_url")}>
+          <FormField label="Service URL" required error={err("config.base_url")} help={pipelines.isSuccess && ragInternalUrl ? "Where the AgentBuilder service reaches Enterprise RAG (inside the network)." : undefined}>
             <Input mono value={String(cfg.base_url ?? "")} placeholder="https://rag.example.com" onChange={(e) => set("base_url", e.target.value)} />
           </FormField>
           <div className="cx-grid2">
-            <FormField label="Collection" required error={err("config.collection")}>
-              <Input mono value={String(cfg.collection ?? "")} onChange={(e) => set("collection", e.target.value)} />
-            </FormField>
+            {pipelines.isSuccess ? (
+              <FormField label="Pipeline" required error={err("config.collection")} help={pipelines.data.length ? "The pipelines of Enterprise RAG you can read." : "Enterprise RAG has no pipelines yet."}>
+                <Select value={collection} onChange={(e) => choosePipeline(e.target.value)} aria-label="Pipeline">
+                  <option value="">Choose a pipeline</option>
+                  {collection && !pipelines.data.some((p) => p.name === collection) ? <option value={collection}>{collection} (not listed)</option> : null}
+                  {pipelines.data.map((p) => (
+                    <option key={p.name} value={p.name}>{p.name}{p.documents !== null ? ` · ${p.documents} document${p.documents === 1 ? "" : "s"}` : ""}</option>
+                  ))}
+                </Select>
+              </FormField>
+            ) : (
+              <FormField label="Collection" required error={err("config.collection")} help={pipelinesDown ? "Enterprise RAG did not answer, so the pipelines cannot be listed. Type the collection name." : undefined}>
+                <Input mono value={collection} onChange={(e) => set("collection", e.target.value)} />
+              </FormField>
+            )}
             <NumberField label="Results (top k)" value={typeof cfg.top_k === "number" ? cfg.top_k : undefined} min={1} max={100} onChange={(v) => set("top_k", v)} error={err("config.top_k")} />
           </div>
-          <FormField label="API key secret" required help={secrets.length ? "The secret that holds the service API key." : "No secrets yet. Add one in the Secrets tab first."} error={err("config.api_key_secret")}>
+          <FormField label="API key secret" required help={secretHelp} error={err("config.api_key_secret")}>
             <Select value={String(cfg.api_key_secret ?? "")} onChange={(e) => set("api_key_secret", e.target.value)}>
               <option value="">Choose a secret</option>
               {secrets.map((s) => (
@@ -132,6 +236,7 @@ function ToolForm({ draft, onChange, creating, errors, secrets }: { draft: Draft
               ))}
             </Select>
           </FormField>
+          {needsSecret ? <InlineSecret name={suggestedSecret || "rag_key"} onStored={(n) => set("api_key_secret", n)} /> : null}
           <JsonField label="Filters" value={cfg.filters} onChange={(v) => set("filters", v)} help="Optional metadata filters sent with every search." height={90} />
         </>
       ) : null}
@@ -233,8 +338,9 @@ function TestPanel({ tool }: { tool: Tool }) {
 
 // ------------------------------------------------------------------------------------------------ drawer
 
-function ToolDrawer({ open, onClose, tool, secrets }: { open: boolean; onClose: () => void; tool: Tool | null; secrets: SecretInfo[] }) {
+function ToolDrawer({ open, onClose, tool, secrets, prefill }: { open: boolean; onClose: () => void; tool: Tool | null; secrets: SecretInfo[]; prefill?: Prefill }) {
   const creating = !tool;
+  const secretNames = secrets.map((s) => s.name);
   const client = useQueryClient();
   const { toast } = useToast();
   const [draft, setDraft] = useState<Draft>(() => blankDraft("rest"));
@@ -250,8 +356,10 @@ function ToolDrawer({ open, onClose, tool, secrets }: { open: boolean; onClose: 
     setBanner(null);
     setTab("configure");
     setSubmitted(false);
-    setDraft(tool ? { name: tool.name, type: tool.type, description: tool.description ?? "", config: JSON.parse(JSON.stringify(tool.config)) as Config, input_schema: tool.input_schema ?? undefined } : blankDraft("rest"));
-  }, [open, tool]);
+    setDraft(tool ? { name: tool.name, type: tool.type, description: tool.description ?? "", config: JSON.parse(JSON.stringify(tool.config)) as Config, input_schema: tool.input_schema ?? undefined } : draftFor(prefill ?? { type: "rest", collection: "" }, secretNames));
+    // the draft is rebuilt when the drawer opens (or its target changes), not whenever the secrets list refreshes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tool, prefill?.type, prefill?.collection]);
 
   const intoErrors = (details: ErrorDetail[]) => {
     const map: Record<string, string> = {};
@@ -468,10 +576,11 @@ export default function ToolsPage() {
   useDocumentTitle("Tools");
   const tools = useTools();
   const secrets = useSecrets();
-  const [params, setParams] = useUrlParams({ tab: "tools", type: "all", tool: "", new: "" });
+  const [params, setParams] = useUrlParams({ tab: "tools", type: "all", tool: "", new: "", collection: "" });
   const rows = useMemo(() => (tools.data ?? []).filter((t) => params.type === "all" || t.type === params.type), [tools.data, params.type]);
   const open = tools.data?.find((t) => t.name === params.tool) ?? null;
-  const drawerOpen = !!open || params.new === "1";
+  const drawerOpen = !!open || params.new !== "";
+  const prefill = useMemo<Prefill>(() => ({ type: (TYPES as string[]).includes(params.new) ? (params.new as ToolType) : "rest", collection: params.collection }), [params.new, params.collection]);
 
   const columns: DataTableColumn<Tool>[] = [
     { key: "name", header: "Tool", sortable: true, accessor: (t) => t.name, cell: (t) => <span className="cx-cell-stack"><strong className="cx-mono">{t.name}</strong><span className="cx-cell-sub">{t.description ?? ""}</span></span> },
@@ -527,7 +636,7 @@ export default function ToolsPage() {
           <SecretsPanel />
         </TabPanel>
       </Tabs>
-      <ToolDrawer open={drawerOpen} onClose={() => setParams({ tool: "", new: "" })} tool={open} secrets={secrets.data ?? []} />
+      <ToolDrawer open={drawerOpen} onClose={() => setParams({ tool: "", new: "", collection: "" })} tool={open} secrets={secrets.data ?? []} prefill={prefill} />
     </Page>
   );
 }

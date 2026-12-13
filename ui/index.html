@@ -7,9 +7,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Atliq AgentBuilder</title>
     <script src="/theme-init.js"></script>
+    <style>
+      /* First paint, before the app is there: the page colours and the shape of the top bar, so nothing flashes or jumps. */
+      .cx-boot { min-height: 100vh; background: var(--au-bg); color: var(--au-fg); }
+      .cx-boot__bar { display: flex; align-items: center; gap: 10px; height: var(--au-topbar-h, 56px); padding-inline: var(--au-gutter, 24px); border-bottom: 1px solid var(--au-line); }
+      .cx-boot__mark { width: 18px; height: 18px; background: currentColor; }
+      .cx-boot__word { font: 600 14px/1 var(--au-font-ui, system-ui, sans-serif); letter-spacing: -0.01em; }
+      @media (max-width: 640px) { .cx-boot__word { display: none; } }
+    </style>
   </head>
-  <body>
-    <div id="root"></div>
+  <body class="au-body">
+    <div id="root"><div class="cx-boot" aria-hidden="true"><div class="cx-boot__bar"><span class="cx-boot__mark"></span><span class="cx-boot__word">Atliq AI</span></div></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

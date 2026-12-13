@@ -1,3 +1,4 @@
+import { basePath } from "@/lib/config";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
@@ -107,7 +108,7 @@ export default function ProjectDetailPage() {
   const v = detail.data;
   const manifest = asRecord(v?.manifest);
   const runRows = runs.data?.pages.flatMap((x) => x.data) ?? [];
-  const deploy = `atliq login --base-url ${window.location.origin} --api-key "$KEY" --service agents\natliq deploy . --name ${p.name} --wait\natliq logs ${p.name} --follow`;
+  const deploy = `atliq login --base-url ${window.location.origin}${basePath()} --api-key "$KEY" --service agents\natliq deploy . --name ${p.name} --wait\natliq logs ${p.name} --follow`;
 
   return (
     <Page>

@@ -5,6 +5,8 @@ import { usePendingApprovals } from "@/api/queries";
 import { useAuth, RequireAuth } from "./auth";
 import { CommandsProvider, useCommands } from "./commands";
 import { PageSkeleton } from "./PageSkeleton";
+import { ProductSwitcher } from "./ProductSwitcher";
+import { platformActive, platformLink, withBase } from "@/lib/config";
 
 function Shell() {
   const location = useLocation();
@@ -51,7 +53,8 @@ function Shell() {
   return (
     <AppShell
       product="AgentBuilder"
-      brandHref="/agents"
+      brandHref={platformActive() ? platformLink("/") : withBase("/agents")}
+      actions={<ProductSwitcher current="agentbuilder" />}
       navItems={navItems}
       activePath={location.pathname === "/" ? "/agents" : location.pathname}
       renderLink={({ item, className, children }) => (

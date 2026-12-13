@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request, Response
 from atliq_agentbuilder import __version__
 from atliq_agentbuilder.api import schemas as sc
 from atliq_agentbuilder.api.deps import CtxDep, error_responses
-from atliq_agentbuilder.core.auth import SESSION_COOKIE, SESSION_TTL_S, ActorDep, check_password
+from atliq_agentbuilder.core.auth import SESSION_TTL_S, ActorDep, check_password
 from atliq_agentbuilder.core.crypto import sign_session, verify_session
 from atliq_agentbuilder.core.errors import ApiError, unauthorized
 from atliq_agentbuilder.core.pagination import Page
@@ -65,6 +65,10 @@ async def version(ctx: CtxDep, actor: ActorDep) -> sc.VersionInfo:
 )
 async def login(body: sc.LoginIn, request: Request, ctx: CtxDep, response: Response) -> sc.SessionInfo:
     """Checks `UI_USER` and `UI_PASSWORD` and sets the `atliq_session` cookie (HTTP only, same site)."""
+    if ctx.settings.platform_login_url:
+        raise ApiError(
+            403, "FORBIDDEN", "Sign in at the platform: this console has no sign-in of its own here"
+        )
     keys = [f"ip:{request.client.host if request.client else '-'}", f"user:{body.user.lower()}"]
     ctx.login_throttle.check(keys)
     if not check_password(ctx.settings, body.user, body.password):
@@ -77,13 +81,13 @@ async def login(body: sc.LoginIn, request: Request, ctx: CtxDep, response: Respo
         SESSION_TTL_S,
     )
     response.set_cookie(
-        SESSION_COOKIE,
+        ctx.settings.session_cookie_name,
         token,
         max_age=SESSION_TTL_S,
         httponly=True,
         samesite="strict",
         secure=ctx.settings.cookie_secure,
-        path="/",
+        path=ctx.settings.cookie_path,
     )
     return sc.SessionInfo(user=ctx.settings.ui_user, roles=list(ctx.settings.ui_roles))
 
@@ -91,13 +95,17 @@ async def login(body: sc.LoginIn, request: Request, ctx: CtxDep, response: Respo
 @router.post("/auth/logout", status_code=204, tags=["auth"], summary="Log out of the console")
 async def logout(request: Request, ctx: CtxDep, response: Response) -> Response:
     """Ends the session: the cookie is cleared and the session is refused from now on, also when its cookie was copied."""
-    cookie = request.cookies.get(SESSION_COOKIE)
+    cookie = request.cookies.get(ctx.settings.session_cookie_name)
     body = verify_session(ctx.secret_box.signing_key("session"), cookie) if cookie else None
     if body is not None and isinstance(body.get("sid"), str):
         async with ctx.db.session() as s:
             await repo.revoke_session(s, body["sid"], datetime.fromtimestamp(float(body.get("exp", 0)), UTC))
     response.delete_cookie(
-        SESSION_COOKIE, path="/", httponly=True, samesite="strict", secure=ctx.settings.cookie_secure
+        ctx.settings.session_cookie_name,
+        path=ctx.settings.cookie_path,
+        httponly=True,
+        samesite="strict",
+        secure=ctx.settings.cookie_secure,
     )
     response.status_code = 204
     return response

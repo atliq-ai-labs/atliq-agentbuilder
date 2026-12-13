@@ -1,10 +1,13 @@
+import { PageSkeleton } from "@/app/PageSkeleton";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import { Badge, Banner, Icon, Button, ConfirmDialog, EmptyState, JsonViewer, Page, PageHeader, Panel, Skeleton, Stat, StatGrid, Tab, TabList, TabPanel, Tabs, Timeline, useToast, type StatusKey, type TimelineEvent } from "@atliq/ui";
 import { api } from "@/api/endpoints";
 import { errorMessage, isApiError } from "@/api/errors";
-import { patchRunInCache, qk, useRun, useRunSteps } from "@/api/queries";
+import { patchRunInCache, qk, useRun, useRunSteps, useTools } from "@/api/queries";
+import { queryLogUrl } from "@/api/rag";
+import { getConfig } from "@/lib/config";
 import { followRunEvents, type FollowState, type RunEvent } from "@/api/sse";
 import { ACTIVE_RUN_STATUSES, principalOf, runError, type ModelCall, type Run, type RunStep, type ToolCall } from "@/api/types";
 import { CopyButton, ErrorState, Mono, RunStatusBadge, TimeAgo, useDocumentTitle, useNow, stepStatusKey } from "@/components/common";
@@ -104,12 +107,7 @@ export default function RunDetailPage() {
     );
   }
   if (!run.data) {
-    return (
-      <Page>
-        <PageHeader eyebrow="03 — Runs" title="Run" description="Loading…" />
-        <Skeleton variant="block" height={240} />
-      </Page>
-    );
+    return <PageSkeleton />;
   }
   const r = run.data;
   const err = runError(r);
@@ -269,6 +267,22 @@ function ModelCalls({ calls }: { calls: ModelCall[] }) {
   );
 }
 
+/** "Open in query log": a knowledge tool call, as Enterprise RAG logged it (only when the platform is configured). */
+export function QueryLogLink({ call }: { call: ToolCall }) {
+  const { ragUrl } = getConfig();
+  const tools = useTools();
+  if (!ragUrl || call.tool_type !== "knowledge") return null;
+  const tool = tools.data?.find((t) => t.name === call.tool_name);
+  const collection = typeof tool?.config.collection === "string" ? tool.config.collection : "";
+  const args = asRecord(call.args);
+  const query = typeof args?.query === "string" ? args.query : "";
+  return (
+    <a className="cx-link" href={queryLogUrl(ragUrl, collection, query)} data-testid="open-query-log">
+      Open in query log
+    </a>
+  );
+}
+
 function ToolCalls({ calls }: { calls: ToolCall[] }) {
   return (
     <>
@@ -278,6 +292,7 @@ function ToolCalls({ calls }: { calls: ToolCall[] }) {
             <Mono>{c.tool_name}</Mono>
             <Badge variant="outline">{c.tool_type}</Badge>
             {c.error ? <Badge variant="solid">failed</Badge> : null}
+            <QueryLogLink call={c} />
             <span className="cx-grow" />
             <span className="au-muted cx-count">{c.attempts ?? 1} attempt{(c.attempts ?? 1) === 1 ? "" : "s"}{c.latency_ms != null ? `, ${duration(c.latency_ms)}` : ""}</span>
           </div>
@@ -349,6 +364,13 @@ function StepDetail({ step }: { step: RunStep }) {
   );
 }
 
+/** The tool a tool step called, when its name is not the step's own id (`search` calling `search_knowledge`). */
+function stepToolName(step: RunStep): string {
+  if (step.type !== "tool") return "";
+  const name = (step.tool_calls ?? [])[0]?.tool_name ?? "";
+  return name && name !== step.step_id ? name : "";
+}
+
 /** A step kind with the glyph the canvas node uses, so kinds tell apart without reading. */
 function KindBadge({ type }: { type: string }) {
   const known = (["llm", "agent", "tool", "branch", "approval", "end"] as const).includes(type as "llm");
@@ -376,9 +398,17 @@ function TimelinePanel({ run, steps, loading, error, events }: { run: Run; steps
             <span className="cx-row">
               <KindBadge type={s.type} />
               <Mono>{s.step_id}</Mono>
+              {stepToolName(s) ? <span className="au-muted cx-toolname">{stepToolName(s)}</span> : null}
             </span>
           ),
-          body: <span className="au-muted">{[s.duration_ms != null ? duration(s.duration_ms) : s.status === "running" ? "running" : null, (s.attempt ?? 1) > 1 ? `attempt ${s.attempt}` : null].filter(Boolean).join(" · ")}</span>,
+          body: (
+            <span className="cx-row">
+              <span className="au-muted">{[s.duration_ms != null ? duration(s.duration_ms) : s.status === "running" ? "running" : null, (s.attempt ?? 1) > 1 ? `attempt ${s.attempt}` : null].filter(Boolean).join(" · ")}</span>
+              {(s.tool_calls ?? []).map((c) => (
+                <QueryLogLink key={c.id} call={c} />
+              ))}
+            </span>
+          ),
           status,
           detail: <StepDetail step={s} />,
         },
